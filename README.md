@@ -14,24 +14,24 @@ FROM esapi_cat_indices
 > internal SPI. Each zip works with exactly one Elasticsearch version. Community project, not an official
 > Elastic product.
 
-> **Elasticsearch 9.5.4 and 9.5.5 only, for now.** From 9.5.6 Elasticsearch refuses connector plugins like this one
-> for `FROM <dataset>` queries ([elastic/elasticsearch#162545](https://github.com/elastic/elasticsearch/pull/162545)):
-> they install, but every query fails with `cannot be read through non-file source type`. The 9.5.6+ zips have been
-> withdrawn from the releases. Support for newer versions needs a redesign, which is in progress.
+> **Upgrading from 0.1.x?** Re-run the dataset `PUT`s below once after installing 0.2.0. Datasets are now read
+> through Elasticsearch's file source (9.5.6 and later refuse connectors for `FROM <dataset>`), and each dataset
+> records `"format": "esapi"`, which the plugin adds when the dataset is created. A dataset created by 0.1.x fails
+> until it is re-created.
 
 ## 1. Install the plugin
 
-Download the zip for your exact Elasticsearch version from [Releases](../../releases/latest), such as `esql-datasource-esapi-0.1.2-es9.5.4.zip`. Zips for new Elasticsearch releases up to `maxEsVersion` are added automatically within a day. Or build it:
+Download the zip for your exact Elasticsearch version from [Releases](../../releases/latest), such as `esql-datasource-esapi-0.2.0-es9.5.4.zip`. Zips for new Elasticsearch releases are added automatically within a day. Or build it:
 
 ```bash
-./build-plugin.sh    # -> dist/esql-datasource-esapi-0.1.2-es9.5.4.zip
+./build-plugin.sh    # -> dist/esql-datasource-esapi-0.2.0-es9.5.4.zip
 ES_VERSION=9.5.5 ./build-plugin.sh    # another Elasticsearch version
 ```
 
 **Self-managed**, on every node, then restart them one by one:
 
 ```bash
-bin/elasticsearch-plugin install file:///path/to/esql-datasource-esapi-0.1.2-es9.5.4.zip
+bin/elasticsearch-plugin install file:///path/to/esql-datasource-esapi-0.2.0-es9.5.4.zip
 echo 'esql.federation.enabled: true' >> config/elasticsearch.yml
 ```
 
@@ -268,3 +268,4 @@ Then each API checks its own privileges as usual: a user without `monitor` gets 
 |---|---|
 | `plugin/` | the plugin (Java 21, ES 9.5.4) and its tests |
 | `scripts/extract-es-jars.sh` | pulls the SPI jars out of the stock ES image |
+| `e2e/run.sh` | end-to-end test in a real Elasticsearch, for every supported version (`--local` to test this checkout) |
