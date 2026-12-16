@@ -17,6 +17,8 @@ import java.util.Map;
  */
 final class EsApiDataSourceValidator implements DataSourceValidator {
 
+    static final String FORMAT_KEY = "format";
+
     @Override
     public String type() {
         return EsApiConfig.TYPE;
@@ -60,6 +62,12 @@ final class EsApiDataSourceValidator implements DataSourceValidator {
         }
         if (datasetSettings != null) {
             for (Map.Entry<String, Object> e : datasetSettings.entrySet()) {
+                if (FORMAT_KEY.equals(e.getKey())) {
+                    if (EsApiFormatReader.FORMAT.equals(e.getValue()) == false) {
+                        errors.addValidationError("[format] of an es_api dataset is always [" + EsApiFormatReader.FORMAT + "], got [" + e.getValue() + "]");
+                    }
+                    continue;
+                }
                 if (EsApiConfig.CONFIG_KEYS.contains(e.getKey()) == false) {
                     errors.addValidationError("unknown dataset setting [" + e.getKey() + "] for data source type [es_api]; recognised: "
                         + EsApiConfig.CONFIG_KEYS);
@@ -77,6 +85,9 @@ final class EsApiDataSourceValidator implements DataSourceValidator {
         if (errors.validationErrors().isEmpty() == false) {
             throw errors;
         }
-        return datasetSettings == null ? Map.of() : Map.copyOf(datasetSettings);
+        // the file source picks the reader by format; there is no file extension to go by
+        Map<String, Object> out = new HashMap<>(datasetSettings == null ? Map.of() : datasetSettings);
+        out.put(FORMAT_KEY, EsApiFormatReader.FORMAT);
+        return Map.copyOf(out);
     }
 }

@@ -9,7 +9,8 @@ import org.elasticsearch.features.NodeFeature;
 import org.elasticsearch.plugins.ActionPlugin;
 import org.elasticsearch.plugins.Plugin;
 import org.elasticsearch.rest.RestHandler;
-import org.elasticsearch.xpack.esql.datasources.spi.ConnectorFactory;
+import org.elasticsearch.xpack.esql.datasources.spi.FormatReaderFactory;
+import org.elasticsearch.xpack.esql.datasources.spi.FormatSpec;
 import org.elasticsearch.xpack.esql.datasources.spi.DataSourcePlugin;
 import org.elasticsearch.xpack.esql.datasources.spi.DataSourceValidator;
 import org.elasticsearch.xpack.esql.datasources.spi.StorageProviderFactory;
@@ -56,17 +57,21 @@ public class EsApiDataSourcePlugin extends Plugin implements DataSourcePlugin, A
 
     @Override
     public Map<String, StorageProviderFactory> storageProviders(Settings settings) {
-        return Map.of(EsApiConfig.SCHEME, StorageProviderFactory.noConfigKeys(EsApiStorageProvider::new));
+        return Map.of(EsApiConfig.SCHEME, EsApiStorageProvider.factory());
+    }
+
+    /**
+     * Datasets are read through Elasticsearch's file source: this storage provider plus this format reader. Elasticsearch
+     * 9.5.6 and later refuse a connector for {@code FROM <dataset>} (elastic/elasticsearch#162545).
+     */
+    @Override
+    public Map<String, FormatReaderFactory> formatReaders(Settings settings) {
+        return Map.of(EsApiFormatReader.FORMAT, (s, blockFactory) -> new EsApiFormatReader(blockFactory, null));
     }
 
     @Override
-    public Set<String> supportedConnectorSchemes() {
-        return SCHEMES;
-    }
-
-    @Override
-    public Map<String, ConnectorFactory> connectors(Settings settings) {
-        return Map.of(EsApiConfig.TYPE, new EsApiConnectorFactory());
+    public Set<FormatSpec> formatSpecs() {
+        return Set.of(CompatFormats.spec(EsApiFormatReader.FORMAT, EsApiConfig.CONFIG_KEYS));
     }
 
     @Override

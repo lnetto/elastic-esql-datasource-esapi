@@ -32,6 +32,13 @@ record EsApiConfig(String location, String apiPath, String body, String path, Du
         return location != null && location.startsWith(SCHEME + "://") && location.length() > (SCHEME + "://").length();
     }
 
+    /**
+     * Keys Elasticsearch adds to every dataset's config itself, without the leading underscore its other framework
+     * keys have: 9.6.0 fills in {@code schema_resolution} (a file-format option) for datasets that don't set it.
+     * Never this connector's to read, and never reported as unknown.
+     */
+    static final Set<String> FRAMEWORK_KEYS = Set.of("schema_resolution");
+
     static Map<String, Object> effective(Map<String, Object> config) {
         if (config == null || config.isEmpty()) {
             return Map.of();
@@ -43,7 +50,7 @@ record EsApiConfig(String location, String apiPath, String body, String path, Du
             }
         }
         for (Map.Entry<String, Object> e : config.entrySet()) {
-            if (e.getKey().startsWith("_") == false) {
+            if (e.getKey().startsWith("_") == false && FRAMEWORK_KEYS.contains(e.getKey()) == false) {
                 out.put(e.getKey(), e.getValue());
             }
         }

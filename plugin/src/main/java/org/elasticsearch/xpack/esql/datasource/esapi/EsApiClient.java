@@ -16,36 +16,54 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 final class EsApiClient {
 
-    /** A response fetched while planning, reused by the same user's execution right after (one call per query). */
-    private record Recent(Object json, long expiresAt) {}
+    /**
+     * A response, kept briefly so every read of one query sees the same bytes. Planning reads the object for its
+     * columns (sometimes more than once) and execution for its rows; Elasticsearch 9.6.0 checks that execution reads
+     * exactly as many bytes as planning saw, and an API's answer (_stats, _nodes/stats) changes size between calls.
+     */
+    private record Recent(String body, long expiresAt) {}
 
     private static final Map<String, Recent> RECENT = new ConcurrentHashMap<>();
-    static final long RECENT_MILLIS = 10_000;
+    /** How long a response is reused for the same user and call: a query plans and runs well within it. */
+    static final long RECENT_MILLIS = 5_000;
 
     private EsApiClient() {}
 
-    /** The parsed JSON response; throws with Elasticsearch's own error (e.g. security_exception) on failure. */
-    static Object call(EsApiConfig config, boolean forPlanning) {
-        // per caller (a digest of who they are, so one user never gets another's response) and per call
+    /**
+     * The response body. The same user making the same call within {@link #RECENT_MILLIS} gets the same body, so all
+     * reads of one query agree. Throws {@link Refused} with Elasticsearch's own error (e.g. security_exception).
+     */
+    static String call(EsApiConfig config) {
         String identity = EsApiNode.identity();
-        String key = sha256(String.valueOf(identity)) + "|" + config.apiPath() + "|" + config.body();
+        // per caller (a digest of who they are, so one user never gets another's response); no caller, no reuse
+        String key = identity == null ? null : sha256(identity) + "|" + config.apiPath() + "|" + config.body();
         long now = System.currentTimeMillis();
-        if (forPlanning == false) {
-            Recent r = RECENT.remove(key);
-            if (r != null && r.expiresAt() > now) {
-                return r.json();
-            }
+        RECENT.values().removeIf(r -> r.expiresAt() <= now);
+        Recent r = key == null ? null : RECENT.get(key);
+        if (r != null) {
+            return r.body();
         }
         InternalRest.Response resp = InternalRest.get(EsApiNode.restController(), EsApiNode.threadContext(), config.apiPath(), config.body(),
             config.timeout());
         if (resp.status() / 100 != 2) {
-            throw new IllegalStateException("GET " + config.apiPath() + " answered HTTP " + resp.status() + ": " + reason(resp.body()));
+            throw new Refused(config.apiPath(), resp.status(), reason(resp.body()));
         }
-        Object json = Json.parse(resp.body());
-        if (forPlanning) {
-            RECENT.put(key, new Recent(json, now + RECENT_MILLIS));
+        if (key != null) {
+            RECENT.put(key, new Recent(resp.body(), now + RECENT_MILLIS));
         }
-        return json;
+        return resp.body();
+    }
+
+    /** The API answered an error: its HTTP status and Elasticsearch's own reason (e.g. security_exception: ...). */
+    static final class Refused extends RuntimeException {
+        final int status;
+        final String reason;
+
+        Refused(String apiPath, int status, String reason) {
+            super("GET " + apiPath + " answered HTTP " + status + ": " + reason);
+            this.status = status;
+            this.reason = reason;
+        }
     }
 
     private static String sha256(String s) {
