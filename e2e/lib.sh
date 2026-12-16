@@ -53,7 +53,8 @@ released_versions() {
 }
 
 # compose with this repo's project name; ES_IMAGE (and STACK_VERSION) say which version
-compose() { docker compose -p "$PROJECT" -f "$E2E_DIR/compose.yml" "$@"; }
+# ES_IMAGE defaults to a placeholder so compose can parse the file before the first image is built (down, ps)
+compose() { ES_IMAGE=${ES_IMAGE:-none} docker compose -p "$PROJECT" -f "$E2E_DIR/compose.yml" "$@"; }
 
 # --- the plugin zip and the image -------------------------------------------------------------
 
@@ -98,6 +99,10 @@ es_up() {  # es_up [service...]: start es (and the given services) for $ES_IMAGE
   ES_URL="http://127.0.0.1:$(compose port es 9200 | cut -d: -f2)"
   local i
   for i in $(seq 1 120); do
+    # don't wait out the timeout for a node that has already exited (e.g. a plugin that fails at boot)
+    if [ -z "$(compose ps -q --status running es 2>/dev/null)" ] && [ "$i" -gt 3 ]; then
+      echo "Elasticsearch exited during startup:" >&2; compose logs --tail 40 es >&2; return 1
+    fi
     # an error body has a numeric status too (503 while security starts), so match the colour
     [[ "$(curl -s -u "elastic:$ES_PASSWORD" "$ES_URL/_cluster/health?wait_for_status=yellow&timeout=1s" | jq -r '.status // empty' 2>/dev/null)" =~ ^(green|yellow)$ ]] && return 0
     sleep 2
@@ -160,13 +165,13 @@ summary() {
       bad=$(printf '%s\n' "${RESULTS[@]}" | grep -c "^$v|FAIL|" || true)
       echo "| $v | $n | $bad |"
     done
-    if printf '%s\n' "${RESULTS[@]}" | grep -q '|FAIL|'; then
+    if printf '%s\n' "${RESULTS[@]}" | grep '|FAIL|' >/dev/null; then
       echo; echo "## Failures"; echo
       printf '%s\n' "${RESULTS[@]}" | grep '|FAIL|' | awk -F'|' '{printf "- %s %s: %s\n", $1, $3, $4}'
     fi
   } >"$f"
   echo; cat "$f"; echo; echo "(also in $f)"
-  ! printf '%s\n' "${RESULTS[@]}" | grep -q '|FAIL|'
+  ! printf '%s\n' "${RESULTS[@]}" | grep '|FAIL|' >/dev/null
 }
 
 cleanup() { $KEEP || compose down -v --remove-orphans >/dev/null 2>&1 || true; }
