@@ -1,0 +1,14 @@
+# Elasticsearch with the plugin baked in (e2e/run.sh builds ES_IMAGE from docker/Dockerfile).
+services:
+  es:
+    image: ${ES_IMAGE:?run through e2e/run.sh}
+    environment:
+      discovery.type: single-node
+      ELASTIC_PASSWORD: ${ES_PASSWORD}
+      xpack.security.http.ssl.enabled: "false"
+      xpack.license.self_generated.type: trial
+      esql.federation.enabled: "true"
+      cluster.routing.allocation.disk.threshold_enabled: "false"
+      path.repo: /tmp/snapshots
+      ES_JAVA_OPTS: -Xms1g -Xmx1g
+    ports: ["127.0.0.1::9200"]
