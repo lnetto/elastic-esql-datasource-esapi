@@ -110,7 +110,7 @@ final class InternalRest {
     }
 
     /** A GET as it would arrive over HTTP, minus the network. */
-    private static final class MemRequest implements HttpRequest {
+    private static final class MemRequest implements CompatHttpRequest {
         private final String uri;
         private final Map<String, List<String>> headers = new HashMap<>();
         private HttpBody body;
