@@ -21,7 +21,7 @@ FROM esapi_cat_indices
 
 ## 1. Install the plugin
 
-Download the zip for your exact Elasticsearch version from [Releases](../../releases/latest), such as `esql-datasource-esapi-0.2.0-es9.5.4.zip`. Zips for new Elasticsearch releases are added automatically within a day. Or build it:
+Download the zip for your exact Elasticsearch version from [Releases](../../releases/latest), such as `esql-datasource-esapi-0.2.0-es9.5.4.zip`. Zips for new Elasticsearch releases are added by `scripts/release.sh`, which tests them first. Or build it:
 
 ```bash
 ./build-plugin.sh    # -> dist/esql-datasource-esapi-0.2.0-es9.5.4.zip
@@ -268,4 +268,5 @@ Then each API checks its own privileges as usual: a user without `monitor` gets 
 |---|---|
 | `plugin/` | the plugin (Java 21, ES 9.5.4) and its tests |
 | `scripts/extract-es-jars.sh` | pulls the SPI jars out of the stock ES image |
+| `scripts/release.sh` | builds, tests (e2e) and publishes the zips the release lacks, from this machine |
 | `e2e/run.sh` | end-to-end test in a real Elasticsearch, for every supported version (`--local` to test this checkout) |
