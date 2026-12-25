@@ -265,6 +265,9 @@ Datasets are authorised by name like indices. One role entry covers them all:
 Then each API checks its own privileges as usual: a user without `monitor` gets the same
 `security_exception` from `FROM esapi_nodes_stats` as from `GET _nodes/stats`. Only GET is ever sent.
 
+Treat creating datasets as an admin privilege: a dataset decides which GET is sent, and it is sent
+as whoever reads the dataset.
+
 ## Repository
 
 | path | |

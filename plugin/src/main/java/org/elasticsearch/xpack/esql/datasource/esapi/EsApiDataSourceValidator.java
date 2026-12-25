@@ -12,7 +12,7 @@ import java.util.Map;
 
 /**
  * CRUD-time validator for the {@code es_api} data source type. Registering it is what makes
- * {@code PUT /_query/data_source} accept {@code "type": "es_api"}. Connection settings
+ * {@code PUT /_query/data_source} accept {@code "type": "es_api"}.
  * The data source needs no settings: calls run as the querying user.
  */
 final class EsApiDataSourceValidator implements DataSourceValidator {
@@ -37,7 +37,7 @@ final class EsApiDataSourceValidator implements DataSourceValidator {
                     + EsApiConfig.CONFIG_KEYS);
                 continue;
             }
-            // Not marked secret: on 9.5.4 secret settings reach connectors still encrypted (see README).
+            // Not secret: these only shape the call (params, body, path, timeout); no credentials are ever stored.
             out.put(e.getKey(), new DataSourceSetting(e.getValue(), false));
         }
         if (errors.validationErrors().isEmpty() == false) {
