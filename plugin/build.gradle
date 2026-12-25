@@ -59,7 +59,8 @@ test {
     testLogging { events 'failed'; exceptionFormat 'full'; showStandardStreams = true }
 }
 
-def descriptor = tasks.register('pluginDescriptor', Copy) {
+// Sync, not Copy: a file removed from plugin-metadata must not live on in the zip through build/
+def descriptor = tasks.register('pluginDescriptor', Sync) {
     from 'src/main/plugin-metadata'
     into layout.buildDirectory.dir('plugin-metadata')
     inputs.property('pluginVersion', project.version)
