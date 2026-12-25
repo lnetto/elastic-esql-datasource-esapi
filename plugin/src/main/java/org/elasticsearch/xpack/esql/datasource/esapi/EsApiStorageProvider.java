@@ -14,7 +14,6 @@ import org.elasticsearch.xpack.esql.datasources.spi.StorageProviderFactory;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
@@ -108,10 +107,12 @@ public final class EsApiStorageProvider implements CompatStorageProvider {
         private synchronized byte[] bytes() {
             if (bytes == null) {
                 try {
-                    bytes = EsApiClient.call(config).getBytes(StandardCharsets.UTF_8);
+                    bytes = EsApiClient.call(config);
                 } catch (EsApiClient.Refused e) {
                     // an error type Elasticsearch passes on with its message, so the user sees the API's own reason
                     throw CompatErrors.refused(path, e.status, e.reason);
+                } catch (InternalRest.TooLarge e) {
+                    throw CompatErrors.failed(path, e.getMessage());
                 }
             }
             return bytes;

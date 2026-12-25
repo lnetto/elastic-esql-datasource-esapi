@@ -18,4 +18,9 @@ final class CompatErrors {
     static RuntimeException refused(StoragePath path, int status, String reason) {
         return new ExternalClientException("{}", "GET " + path + " answered HTTP " + status + ": " + reason);
     }
+
+    /** The call couldn't be served for a reason of this plugin's own (e.g. the response is over the size limit). */
+    static RuntimeException failed(StoragePath path, String reason) {
+        return new ExternalClientException("{}", "GET " + path + ": " + reason);
+    }
 }
