@@ -27,6 +27,7 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -42,13 +43,30 @@ import java.util.concurrent.TimeoutException;
  */
 final class InternalRest {
 
-    record Response(int status, String body) {}
+    record Response(int status, byte[] body) {}
+
+    /**
+     * The largest response read. The whole body is held on the heap (and parsed there), outside any circuit breaker, so
+     * an API that answers more than this is refused rather than risk the node.
+     */
+    static final int MAX_RESPONSE_BYTES = 100 * 1024 * 1024;
+
+    /** The API answered more than is read. */
+    static final class TooLarge extends RuntimeException {
+        TooLarge(long maxBytes) {
+            super("the response is larger than the " + (maxBytes >= 1 << 20 ? (maxBytes >> 20) + " MB" : maxBytes + " bytes")
+                + " an es_api dataset may return; narrow the call (a more specific path, params such as filter_path, a smaller size)");
+        }
+    }
 
     private InternalRest() {}
 
     static Response get(RestController controller, ThreadContext threadContext, String uri, String body, Duration timeout) {
+        // before anything is dispatched
+        String authentication = callerAuthentication(threadContext, EsApiNode.securityEnabled());
         MemRequest http = new MemRequest(uri, body);
-        RestRequest request = RestRequest.request(XContentParserConfiguration.EMPTY.withRegistry(EsApiNode.xContentRegistry()), http, new MemChannel());
+        MemChannel httpChannel = new MemChannel();
+        RestRequest request = RestRequest.request(XContentParserConfiguration.EMPTY.withRegistry(EsApiNode.xContentRegistry()), http, httpChannel);
         CompletableFuture<RestResponse> done = new CompletableFuture<>();
         AbstractRestChannel channel = new AbstractRestChannel(request, true) {
             @Override
@@ -58,38 +76,81 @@ final class InternalRest {
         };
         // A fresh context, as on an HTTP worker thread, that carries over only who the caller is:
         // dispatch sets its own per-request headers and refuses ones that are already there.
-        String authentication = threadContext.getHeader(EsApiNode.AUTHENTICATION_HEADER);
-        try (ThreadContext.StoredContext ignore = threadContext.stashContext()) {
-            if (authentication != null) {
-                threadContext.putHeader(EsApiNode.AUTHENTICATION_HEADER, authentication);
-            }
-            controller.dispatchRequest(request, channel, threadContext);
-        }
-        RestResponse response;
         try {
-            response = done.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
+            try (ThreadContext.StoredContext ignore = threadContext.stashContext()) {
+                if (authentication != null) {
+                    threadContext.putHeader(EsApiNode.AUTHENTICATION_HEADER, authentication);
+                }
+                controller.dispatchRequest(request, channel, threadContext);
+            }
+            return read(await(done, uri, timeout), timeout, MAX_RESPONSE_BYTES);
+        } finally {
+            // As when an HTTP client hangs up. Handlers that can be cancelled (_search, _nodes/stats, _tasks, ...) register
+            // here: after a timeout this cancels what is still running, and after an answer it lets them forget the channel.
+            httpChannel.close();
+        }
+    }
+
+    /**
+     * Who is calling: the authentication Elasticsearch security put in the thread context. With security on there always
+     * is one; should it ever be missing, the call is refused rather than dispatched with no identity (which
+     * Elasticsearch could take for one of its own internal requests).
+     */
+    static String callerAuthentication(ThreadContext threadContext, boolean securityEnabled) {
+        String authentication = threadContext.getHeader(EsApiNode.AUTHENTICATION_HEADER);
+        if (authentication == null && securityEnabled) {
+            throw new IllegalStateException("es_api: no authenticated user in this context; refusing to call the API without one");
+        }
+        return authentication;
+    }
+
+    /** Waits for the response. One that arrives after the wait was given up is released then: nobody else will. */
+    static RestResponse await(CompletableFuture<RestResponse> done, String uri, Duration timeout) {
+        try {
+            return done.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
+            done.thenAccept(RestResponse::close);
             throw new IllegalStateException("GET " + uri + " didn't answer within " + timeout.toSeconds() + "s");
         } catch (ExecutionException e) {
             throw new IllegalStateException("GET " + uri + " failed: " + e.getCause(), e.getCause());
         } catch (InterruptedException e) {
+            done.thenAccept(RestResponse::close);
             Thread.currentThread().interrupt();
             throw new IllegalStateException("interrupted calling " + uri, e);
         }
-        return new Response(response.status().getStatus(), bodyOf(response, timeout));
     }
 
-    private static String bodyOf(RestResponse response, Duration timeout) {
+    /**
+     * Status and body, then releases the response, as the HTTP layer does once it has written one: a _search response,
+     * for one, holds ref-counted hits until then.
+     */
+    static Response read(RestResponse response, Duration timeout, int maxBytes) {
+        try (response) {
+            return new Response(response.status().getStatus(), bodyOf(response, timeout, maxBytes));
+        }
+    }
+
+    /** The body, copied (the response's own bytes go when it is released); {@link TooLarge} once it passes maxBytes. */
+    private static byte[] bodyOf(RestResponse response, Duration timeout, int maxBytes) {
         try {
             if (response.isChunked() == false) {
                 BytesReference content = response.content();
-                return content == null ? "" : content.utf8ToString();
+                if (content == null) {
+                    return new byte[0];
+                }
+                if (content.length() > maxBytes) {
+                    throw new TooLarge(maxBytes);
+                }
+                return BytesReference.toBytes(content);
             }
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             ChunkedRestResponseBodyPart part = response.chunkedContent();
             while (true) {
                 while (part.isPartComplete() == false) {
                     try (ReleasableBytesReference chunk = part.encodeChunk(1 << 16, BytesRefRecycler.NON_RECYCLING_INSTANCE)) {
+                        if (out.size() + chunk.length() > maxBytes) {
+                            throw new TooLarge(maxBytes);
+                        }
                         chunk.writeTo(out);
                     }
                 }
@@ -100,7 +161,7 @@ final class InternalRest {
                 part.getNextPart(ActionListener.wrap(next::complete, next::completeExceptionally));
                 part = next.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
             }
-            return out.toString(StandardCharsets.UTF_8);
+            return out.toByteArray();
         } catch (IOException | ExecutionException | TimeoutException e) {
             throw new IllegalStateException("reading the API response failed: " + e, e);
         } catch (InterruptedException e) {
@@ -201,8 +262,10 @@ final class InternalRest {
         }
     }
 
-    private static final class MemChannel implements HttpChannel {
+    /** No connection behind it; closing it tells whoever listens (request cancellation) that the caller is gone. */
+    static final class MemChannel implements HttpChannel {
         private static final InetSocketAddress LOOPBACK = new InetSocketAddress(InetAddress.getLoopbackAddress(), 0);
+        private List<ActionListener<Void>> closeListeners = new ArrayList<>();
 
         @Override
         public void sendResponse(HttpResponse response, ActionListener<Void> listener) {
@@ -220,14 +283,38 @@ final class InternalRest {
         }
 
         @Override
-        public void close() {}
+        public void close() {
+            List<ActionListener<Void>> listeners;
+            synchronized (this) {
+                listeners = closeListeners;
+                closeListeners = null;
+            }
+            if (listeners != null) {
+                for (ActionListener<Void> listener : listeners) {
+                    try {
+                        listener.onResponse(null);
+                    } catch (RuntimeException e) {
+                        // one listener's failure is not the caller's, nor the next listener's
+                    }
+                }
+            }
+        }
 
         @Override
-        public void addCloseListener(ActionListener<Void> listener) {}
+        public void addCloseListener(ActionListener<Void> listener) {
+            synchronized (this) {
+                if (closeListeners != null) {
+                    closeListeners.add(listener);
+                    return;
+                }
+            }
+            // already closed
+            listener.onResponse(null);
+        }
 
         @Override
-        public boolean isOpen() {
-            return true;
+        public synchronized boolean isOpen() {
+            return closeListeners != null;
         }
     }
 }

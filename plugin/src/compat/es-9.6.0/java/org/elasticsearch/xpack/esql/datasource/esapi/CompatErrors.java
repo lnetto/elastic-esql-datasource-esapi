@@ -25,4 +25,9 @@ final class CompatErrors {
         };
         return new ExternalClientException(condition, path, "HTTP " + status + ": " + reason, "");
     }
+
+    /** The call couldn't be served for a reason of this plugin's own (e.g. the response is over the size limit). */
+    static RuntimeException failed(StoragePath path, String reason) {
+        return new ExternalClientException(ExternalException.Condition.METADATA_UNAVAILABLE, path, reason, "");
+    }
 }

@@ -78,7 +78,16 @@ test_version() {
     check "FROM $ds 10 times in a row" "" "$bad"
   done
 
-  # runs as the querying user (README "4. Access")
+  # a _search response is ref-counted and released once it has been read: the hits must have been read before that
+  es PUT /_query/dataset/esapi_e2e_search '{"data_source":"esapi","resource":"esapi://e2e-sample/_search","description":"e2e-sample hits","settings":{"body":{"size":10}}}' >/dev/null
+  r=$(esql 'FROM esapi_e2e_search | KEEP msg')
+  check "FROM a _search dataset reads its hits" "hello" "$(col msg <<<"$r")$(err <<<"$r")"
+
+  # limits (README "Your own")
+  check "timeout over 300 s refused" "~must be at most 300 seconds" \
+    "$(es PUT /_query/dataset/esapi_e2e_slow '{"data_source":"esapi","resource":"esapi://_cluster/health","description":"too patient","settings":{"timeout":3600}}')"
+
+  # runs as the querying user (README "4. Access"); with security on, a call that carried no user would be refused
   r=$(esql 'FROM esapi_security_authenticate | KEEP username')
   check "authenticate as elastic" "elastic" "$(col username <<<"$r")$(err <<<"$r")"
   es PUT /_security/role/e2e_esapi_reader '{"indices":[{"names":["esapi_*"],"privileges":["read"]}]}' >/dev/null

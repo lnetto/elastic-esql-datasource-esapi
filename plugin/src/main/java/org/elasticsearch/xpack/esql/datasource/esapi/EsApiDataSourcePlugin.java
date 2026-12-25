@@ -35,7 +35,11 @@ public class EsApiDataSourcePlugin extends Plugin implements DataSourcePlugin, A
 
     @Override
     public Collection<?> createComponents(PluginServices services) {
-        EsApiNode.init(services.threadPool().getThreadContext(), services.xContentRegistry());
+        EsApiNode.init(
+            services.threadPool(),
+            services.xContentRegistry(),
+            services.environment().settings().getAsBoolean("xpack.security.enabled", true)
+        );
         return List.of();
     }
 

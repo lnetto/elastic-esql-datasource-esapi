@@ -245,11 +245,14 @@ PUT _query/dataset/esapi_cat_shards_logs
 | `params` | query-string parameters |
 | `body` | request body, sent with GET (for `_search`) |
 | `path` | where the rows are, if not found automatically (dots, `*` = every value, key in `_key`) |
-| `timeout` | seconds, default `60` |
+| `timeout` | seconds, default `60`, at most `300` |
 
 Rows are found automatically: one per element of a list (any `_cat`), per entry of an object of objects
 (`_nodes/stats`), per hit of a search, per row of an ES|QL response; anything else is one row. Nested
 objects become dotted columns. `_cat` returns numbers as strings, so `TO_LONG` them.
+
+A response is read whole into memory, so one over 100 MB is refused: narrow the call (a more specific
+path, `filter_path` in `params`, a smaller `size`).
 
 ## 4. Access
 

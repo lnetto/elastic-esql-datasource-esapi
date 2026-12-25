@@ -27,6 +27,8 @@ record EsApiConfig(String location, String apiPath, String body, String path, Du
     static final String SCHEME = "esapi";
     static final String LOCATION_KEY = "location";
     static final Set<String> CONFIG_KEYS = Set.of("body", "path", "params", "timeout");
+    /** The longest a call may be waited for: the querying thread blocks until the API answers or this passes. */
+    static final long MAX_TIMEOUT_SECONDS = 300;
 
     static boolean handles(String location) {
         return location != null && location.startsWith(SCHEME + "://") && location.length() > (SCHEME + "://").length();
@@ -98,6 +100,9 @@ record EsApiConfig(String location, String apiPath, String body, String path, Du
                 timeout = t instanceof Number n ? n.longValue() : Long.parseLong(t.toString().trim());
             } catch (NumberFormatException e) {
                 throw new IllegalArgumentException("[timeout] must be a number of seconds, got [" + t + "]");
+            }
+            if (timeout > MAX_TIMEOUT_SECONDS) {
+                throw new IllegalArgumentException("[timeout] must be at most " + MAX_TIMEOUT_SECONDS + " seconds, got [" + t + "]");
             }
         }
         return new EsApiConfig(location, api, body, path == null || path.isBlank() ? null : path, Duration.ofSeconds(Math.max(1, timeout)));
