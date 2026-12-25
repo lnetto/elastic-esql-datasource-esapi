@@ -98,6 +98,9 @@ test_version() {
   check "no monitor privilege: nodes_stats refused" "~security_exception" "$(err <<<"$r")"
   r=$(esql 'FROM esapi_cluster_health | STATS n = COUNT(*)' e2e_reader:e2e-reader-pw)
   check "no monitor privilege: cluster_health refused" "~security_exception" "$(err <<<"$r")"
+
+  # the plugin ships no entitlement policy: nothing above may have been refused to it for want of one
+  check "no entitlement refused to the plugin" "0" "$(compose logs es 2>&1 | grep -i 'not.entitled' | grep -c "$ZIP_PREFIX" || true)"
 }
 
 main
